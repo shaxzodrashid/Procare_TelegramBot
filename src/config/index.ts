@@ -11,6 +11,7 @@ export interface AppConfig {
     username?: string;
     richMessagesEnabled: boolean;
     developerTelegramIds: string[];
+    socialInbox?: { profileIds: string[]; discussionGroupIds: string[] };
   };
   api: {
     enabled: boolean;
@@ -109,6 +110,31 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): AppConfig => {
     'info' as const,
   );
   const botEnabled = capture('BOT_ENABLED', () => readBoolean(env.BOT_ENABLED, true), true);
+  const socialInboxEnabled = capture(
+    'BOT_SOCIAL_INBOX_ENABLED',
+    () => readBoolean(env.BOT_SOCIAL_INBOX_ENABLED, false),
+    false,
+  );
+  const profileIds = (env.BOT_SOCIAL_INBOX_PROFILE_IDS ?? '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+  const discussionGroupIds = (env.BOT_SOCIAL_INBOX_DISCUSSION_GROUP_IDS ?? '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+  if (socialInboxEnabled) {
+    if (!botEnabled) issues.push('BOT_ENABLED must be true when BOT_SOCIAL_INBOX_ENABLED=true');
+    if (!profileIds.length && !discussionGroupIds.length) {
+      issues.push('Configure a Telegram profile or discussion group for the social inbox');
+    }
+    if (profileIds.some((id) => !/^[1-9]\d{0,15}$/.test(id))) {
+      issues.push('BOT_SOCIAL_INBOX_PROFILE_IDS must contain Telegram user IDs');
+    }
+    if (discussionGroupIds.some((id) => !/^-[1-9]\d{0,15}$/.test(id))) {
+      issues.push('BOT_SOCIAL_INBOX_DISCUSSION_GROUP_IDS must contain Telegram supergroup IDs');
+    }
+  }
   const richMessagesEnabled = capture(
     'RICH_MESSAGES_ENABLED',
     () => readBoolean(env.RICH_MESSAGES_ENABLED, false),
@@ -214,6 +240,7 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): AppConfig => {
       username: env.BOT_USERNAME?.trim(),
       richMessagesEnabled,
       developerTelegramIds,
+      ...(socialInboxEnabled ? { socialInbox: { profileIds, discussionGroupIds } } : {}),
     },
     api: {
       enabled: apiEnabled,

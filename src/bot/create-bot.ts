@@ -72,6 +72,7 @@ export interface BotDependencies {
   allowManualPhoneEntry: boolean;
   richMessagesEnabled: boolean;
   developerTelegramIds?: ReadonlySet<string>;
+  socialInboxActive?: boolean;
 }
 
 export type { RegistrationAccountKind, SettingsName } from './helpers.js';
@@ -91,6 +92,11 @@ export { createRestartGateMiddleware, createSessionRestorationMiddleware } from 
 
 export const createBot = (token: string, dependencies: BotDependencies): Bot<BotContext> => {
   const bot = new Bot<BotContext>(token);
+  if (dependencies.socialInboxActive) {
+    bot.use(async (ctx, next) => {
+      if (!ctx.chat || ctx.chat.type === 'private') await next();
+    });
+  }
   const errorContextStorage = new AsyncLocalStorage<BotContext>();
   const runtimeDependencies: BotDependencies = {
     ...dependencies,

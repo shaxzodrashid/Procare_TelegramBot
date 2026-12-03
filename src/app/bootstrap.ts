@@ -29,6 +29,7 @@ import {
 } from '../services/repair-order-status.service.js';
 import { HttpRepairOrderService } from '../services/repair-order.service.js';
 import { PostgresSupportMessageStore } from '../services/support-message.store.js';
+import { TelegramSocialInbox } from '../services/social-inbox.service.js';
 import { PostgresUnknownClientStore } from '../services/unknown-client.store.js';
 import type { Logger } from '../utils/logger.js';
 
@@ -113,6 +114,16 @@ export const bootstrap = async (config: AppConfig, logger: Logger): Promise<Runn
     : undefined;
   const unknownClientStore = new PostgresUnknownClientStore(database);
   const registeredUserStore = new PostgresRegisteredUserStore(database);
+  const socialInbox = config.bot.socialInbox
+    ? new TelegramSocialInbox(
+        database,
+        config.crm,
+        config.bot.socialInbox.profileIds,
+        config.bot.socialInbox.discussionGroupIds,
+        registeredUserStore,
+        logger,
+      )
+    : undefined;
   const messageTemplateStore = new PostgresMessageTemplateStore(database);
   const employeeNotificationStore = new PostgresEmployeeNotificationStore(database);
   const repairOrderStatusNameStore = new PostgresRepairOrderStatusNameStore(database);
@@ -139,7 +150,18 @@ export const bootstrap = async (config: AppConfig, logger: Logger): Promise<Runn
       allowManualPhoneEntry: config.nodeEnv === 'development',
       richMessagesEnabled: config.bot.richMessagesEnabled,
       developerTelegramIds: new Set(config.bot.developerTelegramIds),
+      socialInboxActive: Boolean(socialInbox),
     });
+    if (socialInbox) {
+      const socialBot = bot;
+      socialBot.api.config.use(async (previous, method, payload, signal) => {
+        const result = await previous(method, payload, signal);
+        if (method === 'getUpdates' && result.ok && Array.isArray(result.result)) {
+          await socialInbox.capture(result.result, (id) => socialBot.api.getBusinessConnection(id));
+        }
+        return result;
+      });
+    }
     await bot.init();
     healthMonitor.markBotAuthenticated(bot.botInfo.username);
     healthMonitor.setTelegramProbe(async () => {
@@ -179,8 +201,23 @@ export const bootstrap = async (config: AppConfig, logger: Logger): Promise<Runn
 
   if (bot) {
     healthMonitor.markBotPollingStarting();
+    socialInbox?.start();
     botTask = bot
       .start({
+        ...(socialInbox
+          ? {
+              allowed_updates: [
+                'message',
+                'edited_message',
+                'callback_query',
+                'my_chat_member',
+                'business_connection',
+                'business_message',
+                'edited_business_message',
+                'deleted_business_messages',
+              ],
+            }
+          : {}),
         onStart: (botInfo) => {
           healthMonitor.markBotPollingRunning(botInfo.username);
           logger.info(`Telegram bot @${botInfo.username} started`);
@@ -211,6 +248,7 @@ export const bootstrap = async (config: AppConfig, logger: Logger): Promise<Runn
         healthMonitor.markBotPollingStopped();
       }
       if (botTask) await botTask;
+      await socialInbox?.stop();
       if (api) await api.close();
       await database.destroy();
 

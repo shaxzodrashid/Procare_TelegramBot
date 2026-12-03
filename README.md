@@ -403,33 +403,36 @@ a confirmed disposable development database.
 
 All supported variables are listed in `.env.example`.
 
-| Variable                           | Default         | Requirement or purpose                            |
-| ---------------------------------- | --------------- | ------------------------------------------------- |
-| `NODE_ENV`                         | `development`   | `development`, `test`, or `production`            |
-| `LOG_LEVEL`                        | `info`          | `info`, `debug`, or `extra-high`                  |
-| `BOT_ENABLED`                      | `true`          | Enable Telegram bot startup                       |
-| `BOT_TOKEN`                        | none            | Required when `BOT_ENABLED=true`                  |
-| `BOT_USERNAME`                     | none            | Optional; currently not used at runtime           |
-| `RICH_MESSAGES_ENABLED`            | `false`         | Rich order cards with HTML fallback               |
-| `DEVELOPER_TELEGRAM_IDS`           | none            | Comma-separated Telegram IDs with Developer tools |
-| `API_ENABLED`                      | `true`          | Enable the Fastify health API                     |
-| `API_HOST`                         | `0.0.0.0`       | API listen host                                   |
-| `API_PORT`                         | `3000`          | API listen port                                   |
-| `API_MESSAGE_SEND_TOKEN`           | Required        | Bearer token for `POST /messages/send`            |
-| `CRM_BASE_URL`                     | none            | Required CRM/API base URL                         |
-| `TELEGRAM_BOT_BASIC_AUTH_USER`     | none            | Required CRM service username                     |
-| `TELEGRAM_BOT_BASIC_AUTH_PASSWORD` | none            | Required CRM service password                     |
-| `CRM_REQUEST_TIMEOUT_MS`           | `10000`         | Upstream request timeout                          |
-| `CRM_MAX_RETRIES`                  | `2`             | Retry count for eligible upstream requests        |
-| `DB_HOST`                          | `localhost`     | PostgreSQL host                                   |
-| `DB_PORT`                          | `5432`          | PostgreSQL port                                   |
-| `DB_USER`                          | `postgres`      | PostgreSQL user                                   |
-| `DB_PASS`                          | none            | Required PostgreSQL password                      |
-| `DB_NAME`                          | `probox_bot_db` | PostgreSQL database                               |
-| `DB_SSL`                           | `false`         | Enable PostgreSQL TLS                             |
-| `DB_POOL_MIN`                      | `0`             | Minimum pool size                                 |
-| `DB_POOL_MAX`                      | `10`            | Maximum pool size                                 |
-| `DB_ACQUIRE_TIMEOUT_MS`            | `10000`         | Connection acquisition timeout                    |
+| Variable                                | Default         | Requirement or purpose                            |
+| --------------------------------------- | --------------- | ------------------------------------------------- |
+| `NODE_ENV`                              | `development`   | `development`, `test`, or `production`            |
+| `LOG_LEVEL`                             | `info`          | `info`, `debug`, or `extra-high`                  |
+| `BOT_ENABLED`                           | `true`          | Enable Telegram bot startup                       |
+| `BOT_SOCIAL_INBOX_ENABLED`              | `false`         | Capture and forward approved business updates     |
+| `BOT_SOCIAL_INBOX_PROFILE_IDS`          | empty           | Comma-separated Telegram profile owner IDs        |
+| `BOT_SOCIAL_INBOX_DISCUSSION_GROUP_IDS` | empty           | Comma-separated linked supergroup IDs             |
+| `BOT_TOKEN`                             | none            | Required when `BOT_ENABLED=true`                  |
+| `BOT_USERNAME`                          | none            | Optional; currently not used at runtime           |
+| `RICH_MESSAGES_ENABLED`                 | `false`         | Rich order cards with HTML fallback               |
+| `DEVELOPER_TELEGRAM_IDS`                | none            | Comma-separated Telegram IDs with Developer tools |
+| `API_ENABLED`                           | `true`          | Enable the Fastify health API                     |
+| `API_HOST`                              | `0.0.0.0`       | API listen host                                   |
+| `API_PORT`                              | `3000`          | API listen port                                   |
+| `API_MESSAGE_SEND_TOKEN`                | Required        | Bearer token for `POST /messages/send`            |
+| `CRM_BASE_URL`                          | none            | Required CRM/API base URL                         |
+| `TELEGRAM_BOT_BASIC_AUTH_USER`          | none            | Required CRM service username                     |
+| `TELEGRAM_BOT_BASIC_AUTH_PASSWORD`      | none            | Required CRM service password                     |
+| `CRM_REQUEST_TIMEOUT_MS`                | `10000`         | Upstream request timeout                          |
+| `CRM_MAX_RETRIES`                       | `2`             | Retry count for eligible upstream requests        |
+| `DB_HOST`                               | `localhost`     | PostgreSQL host                                   |
+| `DB_PORT`                               | `5432`          | PostgreSQL port                                   |
+| `DB_USER`                               | `postgres`      | PostgreSQL user                                   |
+| `DB_PASS`                               | none            | Required PostgreSQL password                      |
+| `DB_NAME`                               | `probox_bot_db` | PostgreSQL database                               |
+| `DB_SSL`                                | `false`         | Enable PostgreSQL TLS                             |
+| `DB_POOL_MIN`                           | `0`             | Minimum pool size                                 |
+| `DB_POOL_MAX`                           | `10`            | Maximum pool size                                 |
+| `DB_ACQUIRE_TIMEOUT_MS`                 | `10000`         | Connection acquisition timeout                    |
 
 Boolean values must be lowercase `true` or `false`. Invalid configuration is reported as one
 aggregated startup error.
