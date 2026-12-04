@@ -174,8 +174,10 @@ The endpoint returns HTTP `503` when a required component is unhealthy. It activ
 PostgreSQL connection, migration completion, API readiness, Telegram authentication/polling, and
 Telegram `getMe` reachability when the bot is enabled. Startup and graceful shutdown do not send
 broadcast messages to users. A deployment with a different Git commit marks stored users with
-`users.should_restart = true`; their next interaction is stopped until they send `/start`, which
-clears the flag and rebuilds the in-memory session from persisted registration data.
+`users.should_restart = true`; their next interaction in the bot chat is stopped until they send
+`/start`, which clears the flag and rebuilds the in-memory session from persisted registration data.
+When enabled, Social Inbox captures Telegram Business updates during polling, before the bot's
+session and restart handlers.
 
 The direct message endpoint is:
 

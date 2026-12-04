@@ -5,6 +5,7 @@ import {
   canRegisterWithManualPhone,
   canVerifyOtpWithManualPhone,
   clearLocalizedBotCommands,
+  createBot,
   hasEmployeeMenuAccess,
   localizedBotCommands,
   parseSettingsName,
@@ -13,11 +14,13 @@ import {
   createSessionRestorationMiddleware,
   setLocalizedBotCommands,
 } from '../src/bot/create-bot.js';
+import type { BotDependencies } from '../src/bot/create-bot.js';
 import { formatCurrentSettings } from '../src/bot/handlers/settings.js';
 import type { BotContext, BotSession } from '../src/bot/context.js';
 import type { Logger } from '../src/utils/logger.js';
 import type { RegisteredUserStore } from '../src/services/registered-user.store.js';
 import type { Bot } from 'grammy';
+import type { Update } from 'grammy/types';
 
 describe('bot command metadata', () => {
   it('builds localized Telegram menu commands', () => {
@@ -367,6 +370,115 @@ describe('deployment restart gate', () => {
       should_restart: true,
     },
   };
+
+  for (const socialInboxActive of [true, false]) {
+    it(`isolates Telegram Business updates from bot sessions with Social Inbox ${socialInboxActive ? 'enabled' : 'disabled'}`, async () => {
+      const registryReads: string[] = [];
+      const clearedIds: string[] = [];
+      const telegramCalls: Array<{ method: string; payload: unknown }> = [];
+      const bot = createBot('fake-token', {
+        socialInboxActive,
+        logger: mockLogger,
+        registeredUserStore: {
+          findByTelegramId: async (id: string) => {
+            registryReads.push(id);
+            return {
+              user: {
+                ...restartState.user,
+                telegram_id: id,
+                should_restart: !clearedIds.includes(id),
+              },
+            };
+          },
+          clearRestartRequired: async (id: string) => {
+            clearedIds.push(id);
+          },
+        },
+        messageTemplateStore: { setUserBlocked: async () => {} },
+      } as unknown as BotDependencies);
+      bot.botInfo = {
+        id: 999,
+        is_bot: true,
+        first_name: 'Test Bot',
+        username: 'test_bot',
+        can_join_groups: true,
+        can_read_all_group_messages: false,
+        supports_inline_queries: false,
+        can_connect_to_business: true,
+        has_main_web_app: false,
+        has_topics_enabled: false,
+        allows_users_to_create_topics: false,
+        can_manage_bots: false,
+        supports_join_request_queries: false,
+      };
+      bot.api.config.use((_previous, method, payload) => {
+        telegramCalls.push({ method, payload });
+        return Promise.resolve({ ok: true, result: undefined as never });
+      });
+
+      const owner = { id: 900, is_bot: false, first_name: 'Owner' };
+      const customer = { id: 123, is_bot: false, first_name: 'Customer' };
+      const message = {
+        message_id: 1,
+        date: 1,
+        chat: { id: customer.id, type: 'private', first_name: customer.first_name },
+        from: customer,
+        text: 'Hello',
+      } as const;
+      const businessMessage = { ...message, business_connection_id: 'fixture-connection' };
+      const updates: Update[] = [
+        {
+          update_id: 1,
+          business_connection: {
+            id: businessMessage.business_connection_id,
+            user: owner,
+            user_chat_id: owner.id,
+            date: 1,
+            is_enabled: true,
+          },
+        },
+        { update_id: 2, business_message: businessMessage },
+        { update_id: 3, edited_business_message: { ...businessMessage, edit_date: 2 } },
+        {
+          update_id: 4,
+          deleted_business_messages: {
+            business_connection_id: businessMessage.business_connection_id,
+            chat: message.chat,
+            message_ids: [message.message_id],
+          },
+        },
+      ];
+      for (const update of updates) await bot.handleUpdate(update);
+
+      assert.equal(telegramCalls.length, 0);
+      assert.equal(registryReads.length, 0);
+      assert.equal(clearedIds.length, 0);
+
+      await bot.handleUpdate({ update_id: 5, message });
+      assert.equal(telegramCalls.length, 1);
+      const reply = telegramCalls[0];
+      assert.ok(reply);
+      assert.equal(reply.method, 'sendMessage');
+      const payload = reply.payload as {
+        chat_id: number;
+        business_connection_id?: string;
+        text: string;
+      };
+      assert.equal(payload.chat_id, customer.id);
+      assert.equal(payload.business_connection_id, undefined);
+      assert.match(payload.text, /перезапустите бота командой \/start/);
+
+      await bot.handleUpdate({
+        update_id: 6,
+        message: {
+          ...message,
+          text: '/start',
+          entities: [{ type: 'bot_command', offset: 0, length: 6 }],
+        },
+      });
+      assert.deepEqual(clearedIds, [String(customer.id)]);
+    });
+  }
 
   it('blocks normal messages and replaces stale session state with a /start prompt', async () => {
     let calledNext = false;

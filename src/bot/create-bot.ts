@@ -92,11 +92,12 @@ export { createRestartGateMiddleware, createSessionRestorationMiddleware } from 
 
 export const createBot = (token: string, dependencies: BotDependencies): Bot<BotContext> => {
   const bot = new Bot<BotContext>(token);
-  if (dependencies.socialInboxActive) {
-    bot.use(async (ctx, next) => {
-      if (!ctx.chat || ctx.chat.type === 'private') await next();
-    });
-  }
+  bot.use(async (ctx, next) => {
+    // The polling transformer captures Business updates before they reach bot middleware.
+    if (ctx.businessConnectionId !== undefined) return;
+    if (dependencies.socialInboxActive && ctx.chat && ctx.chat.type !== 'private') return;
+    await next();
+  });
   const errorContextStorage = new AsyncLocalStorage<BotContext>();
   const runtimeDependencies: BotDependencies = {
     ...dependencies,
