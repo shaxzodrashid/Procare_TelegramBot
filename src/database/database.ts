@@ -9,13 +9,15 @@ import type { AppConfig } from '../config/index.js';
 export const createDatabase = (config: AppConfig['database']): Knex =>
   knex({
     client: 'pg',
+    ...(config.schema === 'telegram' ? { searchPath: ['telegram', 'pg_catalog'] } : {}),
     connection: {
       host: config.host,
       port: config.port,
       user: config.user,
       password: config.password,
       database: config.name,
-      ssl: config.ssl ? { rejectUnauthorized: false } : false,
+      application_name: 'procare-telegram',
+      ssl: config.ssl ? { rejectUnauthorized: config.schema === 'telegram' } : false,
     },
     pool: {
       min: config.poolMin,
@@ -23,6 +25,16 @@ export const createDatabase = (config: AppConfig['database']): Knex =>
     },
     acquireConnectionTimeout: config.acquireTimeoutMs,
   });
+
+export const verifySharedDatabase = async (database: Knex): Promise<void> => {
+  const state = await database('telegram.storage_state')
+    .where({ version: 1 })
+    .first('activated_at');
+  if (!state?.activated_at) {
+    throw new Error('Telegram storage has not been activated in the CRM database');
+  }
+  await database.raw('SELECT 1 FROM telegram.registration_profiles LIMIT 0');
+};
 
 interface RuntimeMigration {
   path: string;
@@ -54,6 +66,15 @@ const createStableMigrationSource = (
 });
 
 export const migrateDatabase = async (database: Knex): Promise<void> => {
+  const { rows } = (await database.raw(
+    `SELECT atttypid = 'pg_catalog.uuid'::regtype AS crm
+     FROM pg_catalog.pg_attribute
+     WHERE attrelid = pg_catalog.to_regclass('public.users') AND attname = 'id' AND NOT attisdropped`,
+  )) as { rows: Array<{ crm: boolean }> };
+  if (rows[0]?.crm) {
+    throw new Error('Standalone Telegram migrations cannot run on the CRM database');
+  }
+
   const migrationsDirectory = join(__dirname, 'migrations');
   const extension = extname(__filename);
 

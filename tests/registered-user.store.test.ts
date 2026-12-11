@@ -219,6 +219,23 @@ describe('PostgresRegisteredUserStore', () => {
     });
   });
 
+  it('records a name override only when the user edits their name in shared storage', async () => {
+    const now = new Date('2026-06-17T10:00:00.000Z');
+    const { database, calls } = createDatabaseDouble('44', now);
+    const store = new PostgresRegisteredUserStore(database, true);
+
+    await store.updateSettings({ telegram_id: '1003', first_name: 'Vali', last_name: null });
+    await store.updateSettings({ telegram_id: '1003', locale: 'ru' });
+
+    assert.deepEqual(
+      calls.filter((call) => call.action === 'update').map((call) => call.payload),
+      [
+        { first_name: 'Vali', last_name: null, has_custom_name: true, updated_at: now },
+        { language_code: 'ru', updated_at: now },
+      ],
+    );
+  });
+
   it('finds a local Telegram message target by phone number', async () => {
     const now = new Date('2026-06-17T10:00:00.000Z');
     const { database, calls } = createDatabaseDouble('44', now, {

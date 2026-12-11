@@ -551,6 +551,38 @@ describe('deployment restart gate', () => {
     assert.equal(ctx.session.stage, 'choosing_language');
   });
 
+  it('refreshes names and clears a revoked session from the live CRM account state', async () => {
+    let registered = true;
+    const store = {
+      findByTelegramId: async () => ({
+        user: { ...restartState.user, first_name: 'Updated', should_restart: false },
+        client: registered ? { crm_client_id: 'linked-client', is_active: true } : undefined,
+      }),
+    } as unknown as RegisteredUserStore;
+    const middleware = createRestartGateMiddleware({
+      registeredUserStore: store,
+      logger: mockLogger,
+      liveRegistration: true,
+    });
+    const ctx = {
+      from: { id: 123 },
+      session: {
+        locale: 'uz',
+        client: { client_id: 'linked-client', first_name: 'Previous' },
+      },
+    } as unknown as BotContext;
+
+    await middleware(ctx, async () => {
+      assert.equal(ctx.session.client?.first_name, 'Updated');
+    });
+
+    registered = false;
+    await middleware(ctx, async () => {
+      assert.equal(ctx.session.client, undefined);
+      assert.equal(ctx.session.stage, 'choosing_language');
+    });
+  });
+
   it('keeps /start blocked when the durable flag cannot be cleared', async () => {
     let calledNext = false;
     const replies: string[] = [];

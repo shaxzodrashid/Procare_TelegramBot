@@ -56,8 +56,9 @@ Do not recreate legacy modules merely because they appear in those documents.
 - Session storage: grammY in-memory sessions.
 - Supported bot locales: Uzbek (`uz`) and Russian (`ru`).
 
-The application can enable or disable the Telegram bot and health API independently, but startup
-always validates CRM and database configuration, connects to PostgreSQL, and runs migrations.
+The application can enable or disable the Telegram bot and health API independently. Startup
+validates CRM and database configuration, connects to PostgreSQL, and runs standalone migrations or
+verifies the active CRM-owned storage schema when `DB_SCHEMA=telegram`.
 
 ## Repository Map
 
@@ -410,7 +411,8 @@ with `AppConfig` and `loadConfig`.
 | `DB_USER`                               | `postgres`                  | PostgreSQL user                                           |
 | `DB_PASS`                               | Required                    | PostgreSQL password; secret                               |
 | `DB_NAME`                               | `probox_bot_db`             | PostgreSQL database                                       |
-| `DB_SSL`                                | `false`                     | Uses `rejectUnauthorized: false` when enabled             |
+| `DB_SCHEMA`                             | `public`                    | Use `telegram` for CRM-owned storage                      |
+| `DB_SSL`                                | `false`                     | Verify TLS certificates for shared storage                |
 | `DB_POOL_MIN`                           | `0`                         | Integer from 0 through 100                                |
 | `DB_POOL_MAX`                           | `10`                        | Integer from 1 through 100; must be at least pool min     |
 | `DB_ACQUIRE_TIMEOUT_MS`                 | `10000`                     | Integer from 100 through 120000                           |

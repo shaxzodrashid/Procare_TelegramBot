@@ -3,5 +3,6 @@ dist/
 logs/
 data/
 .env
+.env.crm*
 coverage/
 *.log

@@ -63,6 +63,7 @@ export interface BotDependencies {
   otpAuthService?: OtpAuthGateway;
   unknownClientStore: UnknownClientStore;
   registeredUserStore: RegisteredUserStore;
+  liveRegistration?: boolean;
   messageTemplateStore: MessageTemplateStore;
   repairOrderStatusNameStore?: RepairOrderStatusNameStore;
   apiErrorLocalizationStore?: ApiErrorLocalizationStore;

@@ -11,6 +11,28 @@ SHUTDOWN_TIMEOUT_SECONDS="${DEPLOY_SHUTDOWN_TIMEOUT_SECONDS:-90}"
 LOG_TAIL_LINES="${DEPLOY_LOG_TAIL_LINES:-100}"
 
 COMPOSE="docker compose"
+if [ -f .env.crm ]; then
+  [ "${TELEGRAM_DATABASE_MODE:-crm}" = crm ] || {
+    printf 'This checkout has active CRM storage. Reconcile data before returning to standalone.\n' >&2
+    exit 1
+  }
+  TELEGRAM_DATABASE_MODE=crm
+  unset DB_HOST DB_PORT DB_USER DB_PASS DB_NAME DB_SSL DB_SCHEMA TELEGRAM_CRM_NETWORK
+  COMPOSE="$COMPOSE --env-file .env --env-file .env.crm"
+elif [ -f .env.crm.pending ]; then
+  printf 'Resume the database cutover with python3 scripts/deploy-crm-database.py.\n' >&2
+  exit 1
+else
+  TELEGRAM_DATABASE_MODE="${TELEGRAM_DATABASE_MODE:-standalone}"
+fi
+case "$TELEGRAM_DATABASE_MODE" in
+  standalone) ;;
+  crm)
+    COMPOSE="$COMPOSE -f docker-compose.yml -f docker-compose.crm.yml"
+    if [ -f .env.crm ]; then COMPOSE="$COMPOSE -f docker-compose.appserver.yml"; fi
+    ;;
+  *) printf 'TELEGRAM_DATABASE_MODE must be standalone or crm\n' >&2; exit 1 ;;
+esac
 
 info() {
   printf '[deploy] %s\n' "$*"
@@ -31,6 +53,7 @@ Usage:
   ./deploy.sh logs       Show recent bot logs.
 
 Environment overrides:
+  TELEGRAM_DATABASE_MODE=standalone
   APP_SERVICE=bot
   POSTGRES_SERVICE=postgres
   DEPLOY_GIT_REMOTE=origin
@@ -129,6 +152,9 @@ postgres_container_id() {
 }
 
 require_postgres_running() {
+  if [ "$TELEGRAM_DATABASE_MODE" = crm ]; then
+    return
+  fi
   postgres_container="$(postgres_container_id)"
   [ -n "$postgres_container" ] || fail "$POSTGRES_SERVICE is not running; cannot record deployment history"
 
@@ -137,10 +163,19 @@ require_postgres_running() {
 }
 
 psql_exec() {
+  if [ "$TELEGRAM_DATABASE_MODE" = crm ]; then
+    $COMPOSE run --rm -T --no-deps crm-db-client
+    return
+  fi
+  # The PostgreSQL container supplies both variables to its shell.
+  # shellcheck disable=SC2016
   $COMPOSE exec -T "$POSTGRES_SERVICE" sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 }
 
 ensure_deployment_history_table() {
+  if [ "$TELEGRAM_DATABASE_MODE" = crm ]; then
+    return
+  fi
   require_postgres_running
   psql_exec <<'SQL'
 CREATE TABLE IF NOT EXISTS deployment_history (
@@ -430,12 +465,30 @@ command_up() {
   require_tools
   require_git_repo
 
-  pull_main_branch
+  if [ -n "${DEPLOY_PREBUILT_COMMIT:-}" ]; then
+    [ "$(current_commit_sha)" = "$DEPLOY_PREBUILT_COMMIT" ] || fail "prebuilt commit differs from the checkout"
+  else
+    pull_main_branch
+  fi
   ensure_logs_directory
+  if [ "$TELEGRAM_DATABASE_MODE" = crm ]; then
+    if ! psql_exec >/dev/null <<'SQL'
+SELECT 1 / count(*) FROM storage_state WHERE version = 1 AND activated_at IS NOT NULL;
+SQL
+    then
+      fail "CRM Telegram storage is unavailable or has not been activated"
+    fi
+  fi
   info "Building and starting Compose stack"
-  $COMPOSE up -d --build
+  if [ -n "${DEPLOY_PREBUILT_COMMIT:-}" ] && [ "$TELEGRAM_DATABASE_MODE" = crm ]; then
+    $COMPOSE up -d --no-deps --no-build "$APP_SERVICE"
+  else
+    $COMPOSE up -d --build
+  fi
 
-  wait_for_postgres_ready
+  if [ "$TELEGRAM_DATABASE_MODE" = standalone ]; then
+    wait_for_postgres_ready
+  fi
   record_deploy_up_started
   wait_for_bot_health
   mark_users_for_restart_if_code_changed

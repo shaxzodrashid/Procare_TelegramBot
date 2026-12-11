@@ -142,8 +142,8 @@ Docker and Docker Compose can provide the Node.js and PostgreSQL runtime instead
    npm run dev
    ```
 
-Database migrations run automatically during every application startup. The application will not
-start if configuration validation, database connection, or migrations fail.
+Standalone database migrations run automatically during startup. Shared mode verifies that the
+CRM-managed Telegram schema has been activated before starting.
 
 The health endpoint is:
 
@@ -431,6 +431,7 @@ All supported variables are listed in `.env.example`.
 | `DB_USER`                               | `postgres`      | PostgreSQL user                                   |
 | `DB_PASS`                               | none            | Required PostgreSQL password                      |
 | `DB_NAME`                               | `probox_bot_db` | PostgreSQL database                               |
+| `DB_SCHEMA`                             | `public`        | Use `telegram` for CRM-owned storage              |
 | `DB_SSL`                                | `false`         | Enable PostgreSQL TLS                             |
 | `DB_POOL_MIN`                           | `0`             | Minimum pool size                                 |
 | `DB_POOL_MAX`                           | `10`            | Maximum pool size                                 |
@@ -572,6 +573,39 @@ See:
 - `Docs/PUBLIC_REPAIR_ORDER_AND_CALCULATOR_API_REFERENCE.md`
 
 ## Database And Migrations
+
+The default standalone database runs the bot migrations at startup. For a shared deployment,
+use `TELEGRAM_DATABASE_MODE=crm ./deploy.sh up` with CRM PostgreSQL configured in `.env`.
+CRM owns the `telegram` schema and the bot checks that the data migration is active before it
+starts. For a direct Node deployment, set `DB_SCHEMA=telegram`. The CRM repository's
+`Documentations/TELEGRAM_SHARED_DATABASE.md` covers the cutover, runtime role, and verification.
+
+### Deploy on appserver
+
+From the existing bot checkout on the Docker host shared with CRM, run:
+
+```sh
+cd /home/Procare_TelegramBot
+git pull --ff-only origin main
+python3 scripts/deploy-crm-database.py
+./deploy.sh status
+```
+
+The helper finds the CRM checkout through its PostgreSQL container, applies the Telegram migration
+if needed, and provisions the `procare_telegram` login. It generates a password on the server for
+a new login. For an existing login it prompts for its current password. It checks SCRAM
+authentication, schema privileges, the bot image and database connectivity before stopping polling.
+The copy runs once as a rehearsal and again after stopping the old writer and verifying a private
+dump in `~/procare-telegram-backups/`. It retains the standalone volume.
+
+Successful output includes the runtime database, `procare_telegram`, the `telegram` schema,
+and Telegram polling status `running`. Use your existing Telegram account to send `/start` and
+open a known repair order to check the customer flow. Continue using `./deploy.sh` for subsequent
+deployments. It reads the dedicated credentials from the owner-only `.env.crm` file.
+
+If the copy fails, the helper restarts the previously running bot once PostgreSQL confirms the
+target is inactive. After activation, rerun the same helper to finish. Any later return to the
+standalone database requires reconciling writes accepted by CRM.
 
 The local `users` table stores Telegram identity, blocked-bot status, and the latest phone/locale
 seen by the bot.

@@ -1,7 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import type { Knex } from 'knex';
 
+import { migrateDatabase } from '../src/database/database.js';
 import {
   down as rollbackCleanupUsers,
   up as cleanupUsers,
@@ -13,6 +15,14 @@ import {
 } from '../src/database/migrations/20260713000000_add_users_should_restart.js';
 
 describe('user table migrations', () => {
+  it('rejects a CRM database before attempting to update migration history', async () => {
+    const database = {
+      raw: async () => ({ rows: [{ crm: true }] }),
+    } as unknown as Knex;
+
+    await assert.rejects(migrateDatabase(database), /cannot run on the CRM database/);
+  });
+
   it('keeps the active blocked-user flag during unused-column cleanup', async () => {
     const droppedColumns: string[] = [];
     const checkedColumns: string[] = [];

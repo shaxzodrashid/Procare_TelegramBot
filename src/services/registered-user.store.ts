@@ -57,7 +57,10 @@ const parseReturnedUserId = (rows: ReturnedUserId[]): string => {
 };
 
 export class PostgresRegisteredUserStore implements RegisteredUserStore {
-  constructor(private readonly database: Knex) {}
+  constructor(
+    private readonly database: Knex,
+    private readonly sharedDatabase = false,
+  ) {}
 
   async saveTelegramUser(record: RegisteredTelegramUserRecord): Promise<string> {
     return await this.database.transaction(async (trx) => {
@@ -122,6 +125,9 @@ export class PostgresRegisteredUserStore implements RegisteredUserStore {
     if ('first_name' in update) payload.first_name = update.first_name;
     if ('last_name' in update) payload.last_name = update.last_name;
     if ('locale' in update) payload.language_code = update.locale;
+    if (this.sharedDatabase && ('first_name' in update || 'last_name' in update)) {
+      payload.has_custom_name = true;
+    }
 
     await this.database('users').where({ telegram_id: update.telegram_id }).update(payload);
   }
@@ -159,7 +165,7 @@ export class PostgresRegisteredUserStore implements RegisteredUserStore {
   }
 
   async findClientByCrmClientId(crmClientId: string): Promise<RegisteredUserMessageTarget | null> {
-    const row = (await this.database('users')
+    const query = this.database('users')
       .leftJoin('clients', 'users.id', 'clients.user_id')
       .select(
         'users.id',
@@ -172,9 +178,13 @@ export class PostgresRegisteredUserStore implements RegisteredUserStore {
         'users.is_blocked',
         'clients.crm_client_id',
       )
-      .where({ 'clients.crm_client_id': crmClientId, 'clients.is_active': true })
-      .orderBy('clients.updated_at', 'desc')
-      .first()) as (UserMessageTargetRow & { crm_client_id: string }) | undefined;
+      .where({ 'clients.crm_client_id': crmClientId, 'clients.is_active': true });
+    if (this.sharedDatabase) {
+      query.join('active_clients', 'active_clients.user_id', 'clients.user_id');
+    }
+    const row = (await query.orderBy('clients.updated_at', 'desc').first()) as
+      | (UserMessageTargetRow & { crm_client_id: string })
+      | undefined;
 
     if (!row) return null;
 
@@ -197,7 +207,7 @@ export class PostgresRegisteredUserStore implements RegisteredUserStore {
     const uniqueIds = [...new Set(crmAdminIds.map((id) => id.trim()).filter(Boolean))];
     if (uniqueIds.length === 0) return [];
 
-    const rows = (await this.database('employees')
+    const query = this.database('employees')
       .join('users', 'employees.user_id', 'users.id')
       .select({
         id: 'users.id',
@@ -207,7 +217,11 @@ export class PostgresRegisteredUserStore implements RegisteredUserStore {
         is_blocked: 'users.is_blocked',
       })
       .whereIn('employees.crm_admin_id', uniqueIds)
-      .andWhere('employees.is_active', true)) as EmployeeMessageTargetRow[];
+      .andWhere('employees.is_active', true);
+    if (this.sharedDatabase) {
+      query.join('active_employees', 'active_employees.user_id', 'employees.user_id');
+    }
+    const rows = (await query) as EmployeeMessageTargetRow[];
 
     return rows.map((row) => ({
       id: String(row.id),
@@ -254,7 +268,9 @@ export class PostgresRegisteredUserStore implements RegisteredUserStore {
   }
 
   async findByTelegramId(telegramId: string): Promise<UserRegistrationState | null> {
-    const userRow = await this.database('users').where({ telegram_id: telegramId }).first();
+    const userRow = await this.database(this.sharedDatabase ? 'registration_profiles' : 'users')
+      .where({ telegram_id: telegramId })
+      .first();
 
     if (!userRow) return null;
 
@@ -272,7 +288,9 @@ export class PostgresRegisteredUserStore implements RegisteredUserStore {
       },
     };
 
-    const employeeRow = await this.database('employees').where({ user_id: userRow.id }).first();
+    const employeeRow = this.sharedDatabase
+      ? userRow.employee
+      : await this.database('employees').where({ user_id: userRow.id }).first();
 
     if (employeeRow) {
       result.employee = {
@@ -291,7 +309,9 @@ export class PostgresRegisteredUserStore implements RegisteredUserStore {
       return result;
     }
 
-    const clientRow = await this.database('clients').where({ user_id: userRow.id }).first();
+    const clientRow = this.sharedDatabase
+      ? userRow.client
+      : await this.database('clients').where({ user_id: userRow.id }).first();
 
     if (clientRow) {
       result.client = {
@@ -383,8 +403,16 @@ export class PostgresRegisteredUserStore implements RegisteredUserStore {
       .onConflict('telegram_id')
       .merge({
         telegram_username: record.telegram_username,
-        first_name: record.first_name,
-        last_name: record.last_name,
+        first_name: this.sharedDatabase
+          ? database.raw(
+              'CASE WHEN users.has_custom_name THEN users.first_name ELSE excluded.first_name END',
+            )
+          : record.first_name,
+        last_name: this.sharedDatabase
+          ? database.raw(
+              'CASE WHEN users.has_custom_name THEN users.last_name ELSE excluded.last_name END',
+            )
+          : record.last_name,
         phone_number: record.phone_number,
         language_code: record.locale,
         is_blocked: false,

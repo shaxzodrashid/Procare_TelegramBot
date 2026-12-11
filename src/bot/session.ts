@@ -364,6 +364,7 @@ const isStartCommand = (ctx: BotContext): boolean =>
 export const createRestartGateMiddleware = (dependencies: {
   registeredUserStore: RegisteredUserStore;
   logger: Logger;
+  liveRegistration?: boolean;
 }) => {
   return async (ctx: BotContext, next: () => Promise<void>) => {
     if (!ctx.from) {
@@ -377,11 +378,30 @@ export const createRestartGateMiddleware = (dependencies: {
       registrationState = await dependencies.registeredUserStore.findByTelegramId(telegramId);
     } catch (error) {
       dependencies.logger.error('Failed to read user restart requirement', error);
+      if (dependencies.liveRegistration) {
+        if (ctx.callbackQuery) await ctx.answerCallbackQuery();
+        await ctx.reply(t(ctx.session.locale, 'unavailable'));
+        return;
+      }
       await next();
       return;
     }
 
     if (!registrationState?.user.should_restart) {
+      const profile = ctx.session.admin ?? ctx.session.client;
+      if (dependencies.liveRegistration && profile) {
+        const stillLinked =
+          registrationState &&
+          (ctx.session.admin
+            ? registrationState.employee?.crm_admin_id === ctx.session.admin.id
+            : registrationState.client?.crm_client_id === ctx.session.client?.client_id);
+        if (registrationState && stillLinked) {
+          profile.first_name = registrationState.user.first_name;
+          profile.last_name = registrationState.user.last_name;
+        } else {
+          resetSession(ctx.session, ctx.session.locale);
+        }
+      }
       await next();
       return;
     }

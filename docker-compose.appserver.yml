@@ -1,0 +1,14 @@
+services:
+  bot:
+    environment:
+      NODE_ENV: production
+    networks: [default, crm]
+  crm-db-client:
+    environment:
+      PGREQUIREAUTH: scram-sha-256
+    networks: [crm]
+
+networks:
+  crm:
+    external: true
+    name: ${TELEGRAM_CRM_NETWORK:?Set the existing CRM PostgreSQL network}

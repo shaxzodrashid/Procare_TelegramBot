@@ -58,6 +58,22 @@ describe('loadConfig', () => {
         ),
     );
   });
+
+  it('requires an explicit database target for CRM storage and rejects other schemas', () => {
+    assert.equal(loadConfig(validEnv).database.schema, 'public');
+    assert.throws(() => loadConfig({ ...validEnv, DB_SCHEMA: 'crm' }), /DB_SCHEMA/);
+    assert.throws(() => loadConfig({ ...validEnv, DB_SCHEMA: 'telegram' }), /DB_HOST/);
+    assert.equal(
+      loadConfig({
+        ...validEnv,
+        DB_SCHEMA: 'telegram',
+        DB_HOST: 'crm-db',
+        DB_USER: 'procare_telegram',
+        DB_NAME: 'procare',
+      }).database.schema,
+      'telegram',
+    );
+  });
 });
 
 describe('mobile auth configuration', () => {

@@ -9,7 +9,7 @@ import {
 } from '../bot/create-bot.js';
 import type { BotContext } from '../bot/context.js';
 import type { AppConfig } from '../config/index.js';
-import { createDatabase, migrateDatabase } from '../database/database.js';
+import { createDatabase, migrateDatabase, verifySharedDatabase } from '../database/database.js';
 import { PostgresActionExportService } from '../services/action-export.service.js';
 import { PostgresApiErrorLocalizationStore } from '../services/api-error-localization.service.js';
 import { BotDirectMessageService } from '../services/bot-notification.service.js';
@@ -45,6 +45,7 @@ export const bootstrap = async (config: AppConfig, logger: Logger): Promise<Runn
   let employeeNotificationService: EmployeeNotificationService | undefined;
   let stopping = false;
 
+  const sharedDatabase = config.database.schema === 'telegram';
   const database = createDatabase(config.database);
   const healthMonitor = new SystemHealthMonitor({
     database,
@@ -52,13 +53,19 @@ export const bootstrap = async (config: AppConfig, logger: Logger): Promise<Runn
     apiEnabled: config.api.enabled,
   });
   try {
-    await migrateDatabase(database);
+    if (sharedDatabase) {
+      await verifySharedDatabase(database);
+    } else {
+      await migrateDatabase(database);
+    }
   } catch (error) {
     await database.destroy();
     throw error;
   }
   healthMonitor.markMigrationsCompleted();
-  logger.info('PostgreSQL migrations completed');
+  logger.info(
+    sharedDatabase ? 'CRM PostgreSQL storage verified' : 'PostgreSQL migrations completed',
+  );
 
   const registrationService = new HttpClientRegistrationService(
     {
@@ -113,7 +120,7 @@ export const bootstrap = async (config: AppConfig, logger: Logger): Promise<Runn
       )
     : undefined;
   const unknownClientStore = new PostgresUnknownClientStore(database);
-  const registeredUserStore = new PostgresRegisteredUserStore(database);
+  const registeredUserStore = new PostgresRegisteredUserStore(database, sharedDatabase);
   const socialInbox = config.bot.socialInbox
     ? new TelegramSocialInbox(
         database,
@@ -140,6 +147,7 @@ export const bootstrap = async (config: AppConfig, logger: Logger): Promise<Runn
       otpAuthService,
       unknownClientStore,
       registeredUserStore,
+      liveRegistration: sharedDatabase,
       messageTemplateStore,
       employeeNotificationStore,
       repairOrderStatusNameStore,

@@ -28,6 +28,7 @@ export interface AppConfig {
   };
   mobile?: { baseUrl: string; username: string; password: string };
   database: {
+    schema?: 'public' | 'telegram';
     host: string;
     port: number;
     user: string;
@@ -167,6 +168,15 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): AppConfig => {
     5432,
   );
   const databaseSsl = capture('DB_SSL', () => readBoolean(env.DB_SSL, false), false);
+  const databaseSchema = env.DB_SCHEMA?.trim() || 'public';
+  if (databaseSchema !== 'public' && databaseSchema !== 'telegram') {
+    issues.push('DB_SCHEMA must be public or telegram');
+  }
+  if (databaseSchema === 'telegram') {
+    for (const key of ['DB_HOST', 'DB_USER', 'DB_NAME']) {
+      if (!env[key]?.trim()) issues.push(`${key} is required when DB_SCHEMA=telegram`);
+    }
+  }
   const databasePoolMin = capture(
     'DB_POOL_MIN',
     () => readInteger(env.DB_POOL_MIN, 0, { min: 0, max: 100 }),
@@ -263,6 +273,7 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): AppConfig => {
         }
       : undefined,
     database: {
+      schema: databaseSchema === 'telegram' ? 'telegram' : 'public',
       host: env.DB_HOST?.trim() || 'localhost',
       port: databasePort,
       user: env.DB_USER?.trim() || 'postgres',
