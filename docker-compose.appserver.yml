@@ -1,9 +1,21 @@
 services:
   bot:
+    extends:
+      file: docker-compose.services.yml
+      service: bot
+    env_file:
+      - .env
+      - ${TELEGRAM_CRM_ENV_FILE:?Set the Telegram database settings file}
     environment:
       NODE_ENV: production
+      DB_SCHEMA: telegram
     networks: [default, crm]
   crm-db-client:
+    extends:
+      file: docker-compose.services.yml
+      service: crm-db-client
+    env_file:
+      - ${TELEGRAM_CRM_ENV_FILE:?Set the Telegram database settings file}
     environment:
       PGREQUIREAUTH: scram-sha-256
     networks: [crm]

@@ -79,8 +79,23 @@ def check_bot_database(command, postgres, shared):
 
 
 def shared_compose(env_file):
-    return ['docker', 'compose', '--env-file', '.env', '--env-file', str(env_file),
-            '-f', 'docker-compose.yml', '-f', 'docker-compose.crm.yml', '-f', 'docker-compose.appserver.yml']
+    return [sys.executable, str(ROOT / 'scripts' / 'deploy-crm-database.py'), 'compose', str(env_file)]
+
+
+def appserver_compose(settings, args):
+    # Compose 2.14 accepts one project --env-file. Keep .env for the project name and
+    # published port. The services read their database credentials through env_file.
+    with settings.open() as stream:
+        network_value = next((line.split('=', 1)[1].strip() for line in stream
+                              if line.startswith('TELEGRAM_CRM_NETWORK=')), '')
+    if not network_value:
+        raise RuntimeError(f'Missing TELEGRAM_CRM_NETWORK in {settings.name}')
+    network_name = json.loads(network_value).replace('$$', '$') if network_value.startswith('"') else network_value
+    env = {**os.environ, 'TELEGRAM_CRM_NETWORK': network_name,
+           'TELEGRAM_CRM_ENV_FILE': str(settings.resolve()),
+           'COMPOSE_IGNORE_ORPHANS': 'true', 'COMPOSE_REMOVE_ORPHANS': 'false'}
+    return subprocess.call(['docker', 'compose', '--env-file', '.env', '-f', 'docker-compose.appserver.yml',
+                            *args], env=env)
 
 
 def store_settings(settings):
@@ -243,12 +258,13 @@ def deploy():
     managed = ACTIVE.exists() or PENDING.exists()
     provision(crm, crm_net)
     compose = shared_compose(ACTIVE if ACTIVE.exists() else PENDING)
-    run(*compose, 'config', '--quiet')
+    run(*compose, 'config', '--quiet', 'bot')
+    run(*compose, '--profile', 'tools', 'config', '--quiet', 'crm-db-client')
     run(*compose, 'build', 'bot')
     release = output('git', 'rev-parse', 'HEAD')
     image = output(*compose, 'config', '--images', 'bot')
     with (ROOT / 'scripts' / 'verify-crm-role.sql').open('rb') as sql:
-        run(*compose, 'run', '--rm', '-T', '--no-deps', 'crm-db-client', stdin=sql)
+        run(*compose, '--profile', 'tools', 'run', '--rm', '-T', '--no-deps', 'crm-db-client', stdin=sql)
     # Validate the actual candidate configuration without starting a second Telegram poller.
     check_bot_database([*compose, 'run', '--rm', '-T', '--no-deps', 'bot'], crm, shared=True)
 
@@ -285,12 +301,16 @@ const db=createDatabase(c.database);
 
 
 if __name__ == '__main__':
-    import fcntl
-
     os.chdir(ROOT)
     for key in ('DB_HOST', 'DB_PORT', 'DB_USER', 'DB_PASS', 'DB_NAME', 'DB_SSL', 'DB_SCHEMA', 'TELEGRAM_CRM_NETWORK'):
         os.environ.pop(key, None)
     try:
+        if len(sys.argv) > 1:
+            if sys.argv[1] != 'compose' or len(sys.argv) < 4:
+                sys.exit('Usage: deploy-crm-database.py [compose SETTINGS COMMAND ...]')
+            sys.exit(appserver_compose(Path(sys.argv[2]), sys.argv[3:]))
+        import fcntl
+
         lock = Path(output('git', 'rev-parse', '--git-path', 'telegram-db-cutover.lock'))
         with lock.open('a') as handle:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)

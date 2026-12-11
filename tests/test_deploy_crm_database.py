@@ -1,5 +1,8 @@
 import importlib.util
+import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -54,6 +57,71 @@ class CutoverRuntimeTests(unittest.TestCase):
                     deploy.store_settings({'DB_USER': 'procare_telegram'})
             self.assertEqual(pending.read_text(), 'previous\n')
             self.assertEqual(list(root.iterdir()), [pending])
+
+    def test_retry_reuses_provisioned_login_and_pending_credentials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pending = root / '.env.crm.pending'
+            pending.write_text('DB_PASS="saved-fixture"\n')
+            execute = Mock()
+            with patch.multiple(deploy, ROOT=root, ACTIVE=root / '.env.crm', PENDING=pending,
+                                owner_query=Mock(return_value='limited'), run=execute):
+                with patch.object(deploy, 'store_settings') as save, patch.object(deploy.getpass, 'getpass') as prompt:
+                    deploy.provision('postgres', 'crm_net')
+                    save.assert_not_called()
+                    prompt.assert_not_called()
+                    execute.assert_called_once()
+                    self.assertIn('GRANT USAGE ON SCHEMA telegram', execute.call_args[1]['input'])
+            self.assertEqual(pending.read_text(), 'DB_PASS="saved-fixture"\n')
+
+
+@unittest.skipUnless(shutil.which('docker'), 'Docker Compose is required for service resolution')
+class ComposeServiceTests(unittest.TestCase):
+    def test_standalone_and_crm_select_their_own_services(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for source in deploy.ROOT.glob('docker-compose*.yml'):
+                shutil.copyfile(str(source), str(root / source.name))
+            (root / 'scripts').mkdir()
+            script = root / 'scripts' / path.name
+            shutil.copyfile(str(path), str(script))
+            (root / '.env').write_text('COMPOSE_PROJECT_NAME=telegram_fixture\nAPI_PORT=3127\n'
+                                       'DB_HOST=postgres\nDB_USER=legacy\nDB_NAME=legacy\n'
+                                       'DB_PASS=standalone-fixture\nBOT_TOKEN=bot-only-fixture\n')
+            pending = root / '.env.crm.pending'
+            with patch.multiple(deploy, ROOT=root, PENDING=pending):
+                deploy.store_settings(dict(DB_HOST='crm-pg', DB_PORT='5432', DB_NAME='crm',
+                                           DB_USER='procare_telegram', DB_PASS='db-only-fixture',
+                                           DB_SCHEMA='telegram', DB_SSL='false', TELEGRAM_CRM_NETWORK='crm_fixture_net'))
+            env = {k: v for k, v in os.environ.items()
+                   if not k.startswith(('COMPOSE_', 'DB_', 'TELEGRAM_CRM_')) and k != 'API_PORT'}
+
+            def config(command, *args):
+                return subprocess.check_output(command + list(args), cwd=tmp, env=env, universal_newlines=True).strip()
+
+            standalone = ['docker', 'compose', '-f', 'docker-compose.yml']
+            legacy = json.loads(config(standalone, 'config', '--format', 'json'))['services']
+            self.assertEqual(set(legacy), {'postgres', 'bot'})
+            self.assertEqual(legacy['bot']['depends_on']['postgres']['condition'], 'service_healthy')
+
+            direct = ['docker', 'compose', '-f', 'docker-compose.crm.yml']
+            managed = [sys.executable, str(script), 'compose', str(pending)]
+            direct_model = json.loads(config(direct, '--profile', 'tools', 'config', '--format', 'json'))
+            managed_model = json.loads(config(managed, '--profile', 'tools', 'config', '--format', 'json'))
+            for command, model in ((direct, direct_model), (managed, managed_model)):
+                self.assertEqual(config(command, 'config', '--images', 'bot'), 'telegram_fixture-bot')
+                self.assertEqual(set(model['services']), {'bot', 'crm-db-client'})
+                self.assertFalse(model['services']['bot'].get('depends_on'))
+                self.assertNotIn('BOT_TOKEN', model['services']['crm-db-client']['environment'])
+            bot = managed_model['services']['bot']
+            self.assertEqual(managed_model['name'], 'telegram_fixture')
+            self.assertEqual(str(bot['ports'][0]['published']), '3127')
+            self.assertEqual(managed_model['networks']['crm']['name'], 'crm_fixture_net')
+            self.assertEqual(bot['environment']['BOT_TOKEN'], 'bot-only-fixture')
+            for name in ('bot', 'crm-db-client'):
+                runtime = managed_model['services'][name]['environment']
+                self.assertEqual((runtime['DB_HOST'], runtime['DB_USER'], runtime['DB_PASS']),
+                                 ('crm-pg', 'procare_telegram', 'db-only-fixture'))
 
 
 class CutoverRecoveryTests(unittest.TestCase):

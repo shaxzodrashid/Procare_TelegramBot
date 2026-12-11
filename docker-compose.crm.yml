@@ -1,9 +1,9 @@
 services:
-  postgres:
-    profiles: [standalone]
-
   bot:
-    depends_on: !reset {}
+    extends:
+      file: docker-compose.services.yml
+      service: bot
+    env_file: .env
     environment: &crm_database
       DB_HOST: ${DB_HOST:?Set the shared CRM database host}
       DB_PORT: ${DB_PORT:-5432}
@@ -14,18 +14,7 @@ services:
       DB_SCHEMA: telegram
 
   crm-db-client:
-    image: postgres:16-alpine
-    profiles: [tools]
+    extends:
+      file: docker-compose.services.yml
+      service: crm-db-client
     environment: *crm_database
-    entrypoint:
-      - sh
-      - -ec
-      - |
-        export PGPASSWORD="$$DB_PASS"
-        export PGOPTIONS='-c search_path=telegram,pg_catalog'
-        if [ "$${DB_SSL:-false}" = true ]; then
-          export PGSSLMODE=verify-full PGSSLROOTCERT=system
-        else
-          export PGSSLMODE=disable
-        fi
-        exec psql -X -v ON_ERROR_STOP=1 -h "$$DB_HOST" -p "$${DB_PORT:-5432}" -U "$$DB_USER" -d "$$DB_NAME"

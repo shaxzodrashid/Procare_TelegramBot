@@ -371,9 +371,10 @@ For production deploys, use the root manager script instead of raw Compose comma
 ./deploy.sh up
 ```
 
-`./deploy.sh down` records deployment history, stops the bot gracefully, clears Telegram menu
-commands, and then stops the full Compose stack without deleting volumes. It does not broadcast a
-shutdown message.
+`./deploy.sh down` records deployment history and stops the bot gracefully, clearing its Telegram
+menu commands. Standalone deployments also stop the local PostgreSQL service and retain its volume.
+In CRM mode, the command stops the bot and preserves the shared networks. Shutdown does not broadcast
+a Telegram message.
 
 `./deploy.sh up` pulls `origin/main` with `--ff-only`, prepares the mounted `./logs` directory for
 the container user, runs `docker compose up -d --build`, waits until the bot container is healthy,
@@ -582,8 +583,8 @@ starts. For a direct Node deployment, set `DB_SCHEMA=telegram`. The CRM reposito
 
 ### Deploy on appserver
 
-The deployment helper runs with Python 3.6 or newer. Run it from the bot checkout on the Docker
-host shared with CRM.
+The deployment helper supports appserver's Python 3.6 and Docker Compose 2.14.2. Run it from the
+bot checkout on the Docker host shared with CRM.
 
 ```sh
 cd /home/Procare_TelegramBot
@@ -596,6 +597,9 @@ The helper finds the CRM checkout through its PostgreSQL container, applies the 
 if needed, and provisions the `procare_telegram` login. It generates a password on the server for
 a new login. For an existing login it prompts for its current password. It checks SCRAM
 authentication, schema privileges, the bot image and database connectivity before stopping polling.
+The appserver Compose project keeps the project name and published API port from `.env`.
+If the build stops after role provisioning, rerun the same commands. The helper reuses the
+password saved in `.env.crm.pending`.
 The copy runs once as a rehearsal and again after stopping the old writer and verifying a private
 dump in `~/procare-telegram-backups/`. It retains the standalone volume.
 

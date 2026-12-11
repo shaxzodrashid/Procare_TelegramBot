@@ -18,7 +18,6 @@ if [ -f .env.crm ]; then
   }
   TELEGRAM_DATABASE_MODE=crm
   unset DB_HOST DB_PORT DB_USER DB_PASS DB_NAME DB_SSL DB_SCHEMA TELEGRAM_CRM_NETWORK
-  COMPOSE="$COMPOSE --env-file .env --env-file .env.crm"
 elif [ -f .env.crm.pending ]; then
   printf 'Resume the database cutover with python3 scripts/deploy-crm-database.py.\n' >&2
   exit 1
@@ -28,8 +27,12 @@ fi
 case "$TELEGRAM_DATABASE_MODE" in
   standalone) ;;
   crm)
-    COMPOSE="$COMPOSE -f docker-compose.yml -f docker-compose.crm.yml"
-    if [ -f .env.crm ]; then COMPOSE="$COMPOSE -f docker-compose.appserver.yml"; fi
+    export COMPOSE_IGNORE_ORPHANS=true COMPOSE_REMOVE_ORPHANS=false
+    if [ -f .env.crm ]; then
+      COMPOSE="python3 scripts/deploy-crm-database.py compose .env.crm"
+    else
+      COMPOSE="$COMPOSE -f docker-compose.crm.yml"
+    fi
     ;;
   *) printf 'TELEGRAM_DATABASE_MODE must be standalone or crm\n' >&2; exit 1 ;;
 esac
@@ -164,7 +167,7 @@ require_postgres_running() {
 
 psql_exec() {
   if [ "$TELEGRAM_DATABASE_MODE" = crm ]; then
-    $COMPOSE run --rm -T --no-deps crm-db-client
+    $COMPOSE --profile tools run --rm -T --no-deps crm-db-client
     return
   fi
   # The PostgreSQL container supplies both variables to its shell.
@@ -457,6 +460,9 @@ command_down() {
     info "$APP_SERVICE is not running"
   fi
 
+  if [ "$TELEGRAM_DATABASE_MODE" = crm ]; then
+    return
+  fi
   info "Stopping Compose stack"
   $COMPOSE down --timeout "$SHUTDOWN_TIMEOUT_SECONDS"
 }
@@ -480,8 +486,10 @@ SQL
     fi
   fi
   info "Building and starting Compose stack"
-  if [ -n "${DEPLOY_PREBUILT_COMMIT:-}" ] && [ "$TELEGRAM_DATABASE_MODE" = crm ]; then
-    $COMPOSE up -d --no-deps --no-build "$APP_SERVICE"
+  if [ "$TELEGRAM_DATABASE_MODE" = crm ]; then
+    build_flag=--build
+    if [ -n "${DEPLOY_PREBUILT_COMMIT:-}" ]; then build_flag=--no-build; fi
+    $COMPOSE up -d --no-deps "$build_flag" "$APP_SERVICE"
   else
     $COMPOSE up -d --build
   fi

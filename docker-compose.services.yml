@@ -1,0 +1,34 @@
+services:
+  bot:
+    build: .
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'if [ "$$API_ENABLED" = "false" ]; then exit 0; fi; node -e "const port=process.env.API_PORT||3000; fetch(''http://127.0.0.1:''+port+''/health'').then(async (res)=>{ if (!res.ok) process.exit(1); const body=await res.json(); process.exit(body.status === ''unhealthy'' ? 1 : 0); }).catch(()=>process.exit(1));"',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+    ports:
+      - '${API_PORT:-3000}:${API_PORT:-3000}'
+    volumes:
+      - ./logs:/app/logs
+
+  crm-db-client:
+    image: postgres:16-alpine
+    profiles: [tools]
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        export PGPASSWORD="$$DB_PASS"
+        export PGOPTIONS='-c search_path=telegram,pg_catalog'
+        if [ "$${DB_SSL:-false}" = true ]; then
+          export PGSSLMODE=verify-full PGSSLROOTCERT=system
+        else
+          export PGSSLMODE=disable
+        fi
+        exec psql -X -v ON_ERROR_STOP=1 -h "$$DB_HOST" -p "$${DB_PORT:-5432}" -U "$$DB_USER" -d "$$DB_NAME"
