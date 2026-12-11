@@ -582,7 +582,8 @@ starts. For a direct Node deployment, set `DB_SCHEMA=telegram`. The CRM reposito
 
 ### Deploy on appserver
 
-From the existing bot checkout on the Docker host shared with CRM, run:
+The deployment helper runs with Python 3.6 or newer. Run it from the bot checkout on the Docker
+host shared with CRM.
 
 ```sh
 cd /home/Procare_TelegramBot

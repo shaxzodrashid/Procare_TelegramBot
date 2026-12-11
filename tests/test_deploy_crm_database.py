@@ -1,5 +1,8 @@
 import importlib.util
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -8,6 +11,49 @@ path = Path(__file__).resolve().parents[1] / 'scripts' / 'deploy-crm-database.py
 spec = importlib.util.spec_from_file_location('deploy_crm_database', path)
 deploy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(deploy)
+
+
+class CutoverRuntimeTests(unittest.TestCase):
+    def test_command_output_is_stripped_text(self):
+        self.assertEqual(deploy.output(sys.executable, '-c', "print('  ready  ')"), 'ready')
+
+    def test_new_login_writes_settings_and_pipes_password_and_grants_as_text(self):
+        received = []
+        execute = deploy.run
+
+        def capture_psql(*cmd, **options):
+            self.assertEqual(cmd[:2], ('docker', 'exec'))
+            result = execute(sys.executable, '-c', 'import sys; sys.stdout.write(sys.stdin.read())',
+                             stdout=subprocess.PIPE, **options)
+            received.append(result.stdout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pending = root / '.env.crm.pending'
+            with patch.multiple(deploy, ROOT=root, ACTIVE=root / '.env.crm', PENDING=pending,
+                                owner_query=Mock(return_value=''), inspect=Mock(return_value='/postgres'),
+                                db_setting=Mock(return_value='crm'), run=capture_psql):
+                deploy.provision('postgres', 'crm_net')
+            settings = pending.read_text().splitlines()
+            password = next(line for line in settings if line.startswith('DB_PASS=')).split('"')[1]
+            self.assertTrue(password)
+            self.assertIn('DB_USER="procare_telegram"', settings)
+            self.assertEqual(list(root.iterdir()), [pending])
+            self.assertEqual(len(received), 2)
+            self.assertEqual(received[0], password + '\n' + password + '\n')
+            self.assertIn('GRANT USAGE ON SCHEMA telegram TO procare_telegram;', received[1])
+
+    def test_failed_settings_replacement_preserves_previous_file_and_original_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pending = root / '.env.crm.pending'
+            pending.write_text('previous\n')
+            with patch.multiple(deploy, ROOT=root, PENDING=pending), \
+                    patch.object(deploy.os, 'replace', side_effect=OSError('replace failed')):
+                with self.assertRaisesRegex(OSError, 'replace failed'):
+                    deploy.store_settings({'DB_USER': 'procare_telegram'})
+            self.assertEqual(pending.read_text(), 'previous\n')
+            self.assertEqual(list(root.iterdir()), [pending])
 
 
 class CutoverRecoveryTests(unittest.TestCase):

@@ -1,5 +1,6 @@
 """Cut over the existing appserver Compose deployment to CRM PostgreSQL."""
 
+from contextlib import suppress
 import getpass
 import json
 import os
@@ -25,7 +26,7 @@ def run(*cmd, **options):
 
 
 def output(*cmd, **options):
-    return run(*cmd, stdout=subprocess.PIPE, text=True, **options).stdout.strip()
+    return run(*cmd, stdout=subprocess.PIPE, universal_newlines=True, **options).stdout.strip()
 
 
 def inspect(container, field):
@@ -94,7 +95,8 @@ def store_settings(settings):
             os.fsync(staged.fileno())
         os.replace(staged.name, PENDING)
     finally:
-        Path(staged.name).unlink(missing_ok=True)
+        with suppress(FileNotFoundError):
+            os.unlink(staged.name)
 
 
 def provision(crm, net):
@@ -123,7 +125,7 @@ def provision(crm, net):
             run('docker', 'exec', '-i', '-e', 'PGOPTIONS=-c password_encryption=scram-sha-256', crm,
                 *PSQL, '-1', '-c', 'CREATE ROLE procare_telegram LOGIN NOSUPERUSER NOCREATEDB '
                 'NOCREATEROLE NOREPLICATION NOBYPASSRLS', '-c', r'\password procare_telegram',
-                input=password + '\n' + password + '\n', text=True)
+                input=password + '\n' + password + '\n', universal_newlines=True)
     run('docker', 'exec', '-i', crm, *PSQL, input="""BEGIN;
 SELECT format('GRANT CONNECT ON DATABASE %I TO procare_telegram', current_database()) \\gexec
 GRANT USAGE ON SCHEMA telegram TO procare_telegram;
@@ -132,7 +134,7 @@ REVOKE INSERT, UPDATE, DELETE ON telegram.storage_state, telegram.active_clients
   telegram.active_employees, telegram.registration_profiles FROM procare_telegram;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA telegram TO procare_telegram;
 COMMIT;
-""", text=True)
+""", universal_newlines=True)
 
 
 def db_url(container, tls=False):
