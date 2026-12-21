@@ -19,11 +19,39 @@ const object = (value: unknown): TelegramObject | null =>
 const numericId = (value: unknown): string | null =>
   typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : null;
 
+function hasContent(item: TelegramObject): boolean {
+  if (item.text || item.caption) return true;
+  if (Array.isArray(item.photo) && item.photo.some((size) => object(size)?.file_id)) return true;
+  return ['voice', 'audio', 'video', 'video_note', 'animation', 'document', 'sticker'].some(
+    (field) => Boolean(object(item[field])?.file_id),
+  );
+}
+
+function ownContact(item: TelegramObject): TelegramObject | null {
+  const contact = object(item.contact);
+  const sender = object(item.from);
+  const chat = object(item.chat);
+  const id = numericId(sender?.id);
+  if (
+    !id ||
+    sender?.is_bot ||
+    item.sender_business_bot ||
+    item.forward_origin ||
+    item.sender_chat ||
+    chat?.type !== 'private' ||
+    numericId(chat.id) !== id ||
+    numericId(contact?.user_id) !== id ||
+    typeof contact?.phone_number !== 'string'
+  )
+    return null;
+  return { user_id: contact.user_id, phone_number: contact.phone_number };
+}
+
 export function readDiscussionUpdate(update: TelegramObject): TelegramObject | null {
   const item = object(update.message ?? update.edited_message);
-  if (object(item?.chat)?.type !== 'supergroup') return null;
+  if (object(item?.chat)?.type !== 'supergroup' || item?.contact) return null;
   return item?.is_automatic_forward === true ||
-    ((item?.text || item?.caption) && (item?.reply_to_message || item?.message_thread_id))
+    (item && hasContent(item) && (item.reply_to_message || item.message_thread_id))
     ? item
     : null;
 }
@@ -68,8 +96,9 @@ export class TelegramSocialInbox {
           update.deleted_business_messages,
       );
       if (private_update && typeof private_update.business_connection_id === 'string') {
-        if (!private_update.text && !private_update.caption && !update.deleted_business_messages)
-          continue;
+        const contact = ownContact(private_update);
+        if (private_update.contact && !contact) continue;
+        if (!hasContent(private_update) && !contact && !update.deleted_business_messages) continue;
         const connection_id = private_update.business_connection_id;
         if (!this.connections.has(connection_id) && this.profile_ids.size) {
           const confirmed = object(await lookup(connection_id));
@@ -90,7 +119,15 @@ export class TelegramSocialInbox {
         if (this.connections.get(connection_id)) {
           await this.save(
             `${update_id}:message`,
-            update,
+            contact
+              ? {
+                  ...update,
+                  [update.business_message ? 'business_message' : 'edited_business_message']: {
+                    ...private_update,
+                    contact,
+                  },
+                }
+              : update,
             await this.registeredCustomer(private_update),
           );
         }

@@ -177,7 +177,12 @@ broadcast messages to users. A deployment with a different Git commit marks stor
 `users.should_restart = true`; their next interaction in the bot chat is stopped until they send
 `/start`, which clears the flag and rebuilds the in-memory session from persisted registration data.
 When enabled, Social Inbox captures Telegram Business updates during polling, before the bot's
-session and restart handlers.
+session and restart handlers. Authorized Business chats and linked discussion replies include
+captionless photos, voice and audio files, videos, round video notes, animations, stickers and
+documents. The bot forwards Telegram file IDs in the existing update envelope. The CRM fetches
+media with the same bot credential and applies its format and size checks. Business customers can
+also share their own contact card in a private chat. Only the phone number and matching Telegram
+user ID are retained from the card. Forwarded and third-party contact cards are excluded.
 
 The direct message endpoint is:
 
