@@ -390,6 +390,7 @@ with `AppConfig` and `loadConfig`.
 | `BOT_SOCIAL_INBOX_ENABLED`              | `false`                     | Strict lowercase boolean                                  |
 | `BOT_SOCIAL_INBOX_PROFILE_IDS`          | empty                       | Comma-separated approved Telegram profile owner IDs       |
 | `BOT_SOCIAL_INBOX_DISCUSSION_GROUP_IDS` | empty                       | Comma-separated approved linked discussion groups         |
+| `BOT_SOCIAL_INBOX_STANDALONE_GROUP_IDS` | empty                       | Approved unlinked group IDs, separate from discussions    |
 | `BOT_TOKEN`                             | Required when bot enabled   | Telegram bot token; secret                                |
 | `BOT_USERNAME`                          | Optional                    | Parsed for configuration; currently not used at runtime   |
 | `RICH_MESSAGES_ENABLED`                 | `false`                     | Rich order cards with automatic classic HTML fallback     |

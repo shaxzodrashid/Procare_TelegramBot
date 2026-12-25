@@ -51,26 +51,42 @@ function fixture(fetcher: typeof fetch) {
       requestTimeoutMs: 1500,
       maxRetries: 1,
     },
-    ['900'],
-    ['-100111'],
     {
-      findByTelegramId: async (id) => ({
-        user: {
-          telegram_id: id,
-          telegram_username: null,
-          first_name: 'Fixture',
-          last_name: null,
-          phone_number: '',
-          locale: 'uz',
-          should_restart: false,
-        },
-        client: {
-          crm_client_id: 'fixture-customer',
-          customer_code: null,
-          status: 'Open',
-          is_active: true,
-        },
-      }),
+      profileIds: ['900'],
+      discussionGroupIds: ['-100111'],
+      standaloneGroupIds: ['-222', '-100333'],
+    },
+    {
+      findByTelegramId: async (id) =>
+        id === '999'
+          ? null
+          : {
+              user: {
+                telegram_id: id,
+                telegram_username: null,
+                first_name: 'Fixture',
+                last_name: null,
+                phone_number: '',
+                locale: 'uz',
+                should_restart: false,
+              },
+              client: {
+                crm_client_id: 'fixture-customer',
+                customer_code: null,
+                status: 'Open',
+                is_active: true,
+              },
+              employee:
+                id === '800'
+                  ? {
+                      crm_admin_id: 'fixture-admin',
+                      status: 'Open',
+                      is_active: true,
+                      created_at: '',
+                      updated_at: '',
+                    }
+                  : undefined,
+            },
     },
     { warn: () => undefined },
     fetcher,
@@ -110,6 +126,7 @@ describe('Telegram CRM social inbox intake', () => {
       update_id: 12,
       message: {
         chat: { type: 'supergroup', id: -100111 },
+        from: { id: 401 },
         reply_to_message: { message_id: 1 },
         text: 'Hello',
       },
@@ -132,6 +149,91 @@ describe('Telegram CRM social inbox intake', () => {
       rows.map((row) => row.capture_key),
       ['12:message'],
     );
+  });
+
+  it('relays unthreaded questions, edits, media and channel posts once with the original group and sender', async () => {
+    const requests: unknown[] = [];
+    const { rows, service } = fixture(async (_url, init) => {
+      requests.push(JSON.parse(String(init?.body)) as unknown);
+      return Response.json({ accepted: true }, { status: 202 });
+    });
+    const chat = { type: 'supergroup', id: -100111 };
+    const from = { id: 999, is_bot: false };
+    const updates = [
+      ...['Alo', 'Salom', 'Arginal batareya qancha'].map((text, index) => ({
+        update_id: 100 + index,
+        message: { chat, from, message_id: 10 + index, text },
+      })),
+      { update_id: 103, edited_message: { chat, from, message_id: 12, text: 'Batareya qancha?' } },
+      {
+        update_id: 104,
+        message: { chat, message_id: 13, is_automatic_forward: true, sender_chat: { id: -100444 } },
+      },
+      {
+        update_id: 105,
+        message: {
+          chat,
+          message_id: 14,
+          sender_chat: chat,
+          reply_to_message: { message_id: 12 },
+          text: 'Staff reply',
+        },
+      },
+      {
+        update_id: 106,
+        message: {
+          chat: { type: 'group', id: -222 },
+          from,
+          message_id: 1,
+          photo: [{ file_id: 'image' }],
+        },
+      },
+      {
+        update_id: 107,
+        message: {
+          chat: { type: 'supergroup', id: -100333 },
+          from,
+          message_id: 2,
+          is_topic_message: true,
+          message_thread_id: 1,
+          text: 'Question',
+        },
+      },
+    ];
+    const known = {
+      update_id: 108,
+      message: { chat, from: { id: 401 }, message_id: 15, text: 'Hi' },
+    };
+    await service.capture([...updates, ...updates, known], async () => null);
+    assert.equal(rows.length, updates.length + 1);
+    for (let i = 0; i <= updates.length; i++) assert.equal(await service.deliverNext(), true);
+    assert.deepEqual(requests, [
+      ...updates.map((update) => ({ update })),
+      { update: known, registered_customer_id: 'fixture-customer' },
+    ]);
+  });
+
+  it('skips unauthorized groups, service updates, contacts, bots and staff chatter', async () => {
+    const { rows, service } = fixture(async () => new Response(null, { status: 503 }));
+    const chat = { type: 'supergroup', id: -100111 };
+    const base = { chat, from: { id: 401 }, message_id: 1, text: 'Hello' };
+    const ignored = [
+      { chat: { ...chat, id: -100222 } },
+      { chat: { ...chat, type: 'private' } },
+      { text: undefined, new_chat_members: [{ id: 42 }] },
+      { contact: { user_id: 401 } },
+      { from: { id: 800 } },
+      { from: { id: 401, is_bot: true } },
+      { sender_chat: chat },
+      { sender_business_bot: { id: 1 } },
+      { business_connection_id: 'unrelated' },
+      { chat: { type: 'supergroup', id: -100333 }, is_automatic_forward: true },
+    ];
+    await service.capture(
+      ignored.map((item, update_id) => ({ update_id, message: { ...base, ...item } })),
+      async () => null,
+    );
+    assert.deepEqual(rows, []);
   });
 
   it('preserves captionless Business and discussion media through the CRM relay exactly once', async () => {

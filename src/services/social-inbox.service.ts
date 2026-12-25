@@ -1,5 +1,6 @@
 import type { Knex } from 'knex';
 import type { AppConfig } from '../config/index.js';
+import type { UserRegistrationState } from '../types/registered-user.js';
 import type { Logger } from '../utils/logger.js';
 import type { RegisteredUserStore } from './registered-user.store.js';
 
@@ -47,13 +48,26 @@ function ownContact(item: TelegramObject): TelegramObject | null {
   return { user_id: contact.user_id, phone_number: contact.phone_number };
 }
 
-export function readDiscussionUpdate(update: TelegramObject): TelegramObject | null {
+export function readDiscussionUpdate(
+  update: TelegramObject,
+  standalone = false,
+): TelegramObject | null {
   const item = object(update.message ?? update.edited_message);
-  if (object(item?.chat)?.type !== 'supergroup' || item?.contact) return null;
-  return item?.is_automatic_forward === true ||
-    (item && hasContent(item) && (item.reply_to_message || item.message_thread_id))
-    ? item
-    : null;
+  const type = object(item?.chat)?.type;
+  if (!item || (type !== 'supergroup' && !(standalone && type === 'group'))) return null;
+  if (item.contact || item.business_connection_id || item.sender_business_bot) return null;
+  if (item.is_automatic_forward) return standalone ? null : item;
+  if (!hasContent(item)) return null;
+  // Preserve replies sent as a channel or anonymous admin for CRM echo matching.
+  if (item.sender_chat) return item.reply_to_message ? item : null;
+  const sender = object(item.from);
+  if (sender?.is_bot || !numericId(sender?.id)) return null;
+  return item;
+}
+
+function customerId(state: UserRegistrationState | null): string | null {
+  if (state?.employee?.is_active || !state?.client?.is_active) return null;
+  return state.client.crm_client_id;
 }
 
 export class TelegramSocialInbox {
@@ -62,18 +76,19 @@ export class TelegramSocialInbox {
   private work: Promise<void> | null = null;
   private readonly profile_ids: Set<string>;
   private readonly discussion_ids: Set<string>;
+  private readonly standalone_ids: Set<string>;
 
   constructor(
     private readonly db: Knex,
     private readonly crm: AppConfig['crm'],
-    profiles: readonly string[],
-    discussions: readonly string[],
+    inbox: NonNullable<AppConfig['bot']['socialInbox']>,
     private readonly registered: Pick<RegisteredUserStore, 'findByTelegramId'>,
     private readonly logger: Pick<Logger, 'warn'>,
     private readonly fetcher: typeof fetch = fetch,
   ) {
-    this.profile_ids = new Set(profiles);
-    this.discussion_ids = new Set(discussions);
+    this.profile_ids = new Set(inbox.profileIds);
+    this.discussion_ids = new Set(inbox.discussionGroupIds);
+    this.standalone_ids = new Set(inbox.standaloneGroupIds);
   }
 
   async capture(updates: unknown[], lookup: (id: string) => Promise<unknown>): Promise<void> {
@@ -128,17 +143,22 @@ export class TelegramSocialInbox {
                   },
                 }
               : update,
-            await this.registeredCustomer(private_update),
+            customerId(await this.registration(private_update)),
           );
         }
         continue;
       }
 
-      const discussion = readDiscussionUpdate(update);
-      const chat_id = numericId(object(discussion?.chat)?.id);
-      if (discussion && chat_id && this.discussion_ids.has(chat_id)) {
-        await this.save(`${update_id}:message`, update, await this.registeredCustomer(discussion));
-      }
+      const item = object(update.message ?? update.edited_message);
+      const chat_id = numericId(object(item?.chat)?.id);
+      if (!chat_id) continue;
+      const standalone = this.standalone_ids.has(chat_id);
+      if (!standalone && !this.discussion_ids.has(chat_id)) continue;
+      const discussion = readDiscussionUpdate(update, standalone);
+      if (!discussion) continue;
+      const state = await this.registration(discussion);
+      if (state?.employee?.is_active && !discussion.reply_to_message) continue;
+      await this.save(`${update_id}:message`, update, customerId(state));
     }
   }
 
@@ -160,14 +180,13 @@ export class TelegramSocialInbox {
     await this.work;
   }
 
-  private async registeredCustomer(message: TelegramObject): Promise<string | null> {
-    if (message.sender_chat || message.sender_business_bot) return null;
+  private async registration(message: TelegramObject): Promise<UserRegistrationState | null> {
+    if (message.sender_chat || message.sender_business_bot || message.is_automatic_forward)
+      return null;
     const sender = object(message.from);
     const sender_id = numericId(sender?.id);
     if (!sender_id || sender?.is_bot === true) return null;
-    const state = await this.registered.findByTelegramId(sender_id);
-    if (state?.employee?.is_active || !state?.client?.is_active) return null;
-    return state.client.crm_client_id;
+    return this.registered.findByTelegramId(sender_id);
   }
 
   private async save(

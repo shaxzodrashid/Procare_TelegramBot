@@ -176,13 +176,24 @@ Telegram `getMe` reachability when the bot is enabled. Startup and graceful shut
 broadcast messages to users. A deployment with a different Git commit marks stored users with
 `users.should_restart = true`; their next interaction in the bot chat is stopped until they send
 `/start`, which clears the flag and rebuilds the in-memory session from persisted registration data.
-When enabled, Social Inbox captures Telegram Business updates during polling, before the bot's
-session and restart handlers. Authorized Business chats and linked discussion replies include
+When enabled, Social Inbox captures Telegram Business and group updates during polling, before
+the bot's session and restart handlers. Authorized Business chats and groups include
 captionless photos, voice and audio files, videos, round video notes, animations, stickers and
 documents. The bot forwards Telegram file IDs in the existing update envelope. The CRM fetches
 media with the same bot credential and applies its format and size checks. Business customers can
 also share their own contact card in a private chat. Only the phone number and matching Telegram
 user ID are retained from the card. Forwarded and third-party contact cards are excluded.
+
+Deploy the CRM group intake and reply workers first. A linked supergroup listed in
+`BOT_SOCIAL_INBOX_DISCUSSION_GROUP_IDS` accepts ordinary customer messages alongside channel
+post replies. Keep its existing enabled CRM discussion connection and channel ID. For groups
+without a linked channel, set `BOT_SOCIAL_INBOX_STANDALONE_GROUP_IDS` and configure the
+corresponding CRM connections with `telegram_group_mode` set to `standalone`. Use each negative
+chat ID in only one list. The bot needs access to ordinary messages and permission to reply.
+The relay skips group contact cards, bot chatter, service notices and unthreaded anonymous
+or employee posts. CRM groups messages by sender, group and thread. Eligible public AI
+replies use the original message ID, including the forum topic when applicable. Previously
+skipped updates are not replayed.
 
 The direct message endpoint is:
 
@@ -416,9 +427,10 @@ All supported variables are listed in `.env.example`.
 | `NODE_ENV`                              | `development`   | `development`, `test`, or `production`            |
 | `LOG_LEVEL`                             | `info`          | `info`, `debug`, or `extra-high`                  |
 | `BOT_ENABLED`                           | `true`          | Enable Telegram bot startup                       |
-| `BOT_SOCIAL_INBOX_ENABLED`              | `false`         | Capture and forward approved business updates     |
+| `BOT_SOCIAL_INBOX_ENABLED`              | `false`         | Capture approved Business and group updates       |
 | `BOT_SOCIAL_INBOX_PROFILE_IDS`          | empty           | Comma-separated Telegram profile owner IDs        |
 | `BOT_SOCIAL_INBOX_DISCUSSION_GROUP_IDS` | empty           | Comma-separated linked supergroup IDs             |
+| `BOT_SOCIAL_INBOX_STANDALONE_GROUP_IDS` | empty           | Comma-separated unlinked group and forum IDs      |
 | `BOT_TOKEN`                             | none            | Required when `BOT_ENABLED=true`                  |
 | `BOT_USERNAME`                          | none            | Optional; currently not used at runtime           |
 | `RICH_MESSAGES_ENABLED`                 | `false`         | Rich order cards with HTML fallback               |

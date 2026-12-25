@@ -18,6 +18,42 @@ const validEnv: NodeJS.ProcessEnv = {
 };
 
 describe('loadConfig', () => {
+  const social = {
+    ...validEnv,
+    BOT_ENABLED: 'true',
+    BOT_TOKEN: 'fixture',
+    BOT_SOCIAL_INBOX_ENABLED: 'true',
+  };
+
+  it('allows standalone groups without a profile and keeps linked discussions separate', () => {
+    assert.equal(loadConfig(validEnv).bot.socialInbox, undefined);
+    const env = { ...social, BOT_SOCIAL_INBOX_STANDALONE_GROUP_IDS: ' -1, -100123, ' };
+    assert.deepEqual(loadConfig(env).bot.socialInbox, {
+      profileIds: [],
+      discussionGroupIds: [],
+      standaloneGroupIds: ['-1', '-100123'],
+    });
+    assert.deepEqual(
+      loadConfig({ ...social, BOT_SOCIAL_INBOX_DISCUSSION_GROUP_IDS: '-100111' }).bot.socialInbox,
+      {
+        profileIds: [],
+        discussionGroupIds: ['-100111'],
+        standaloneGroupIds: [],
+      },
+    );
+    assert.throws(
+      () => loadConfig({ ...env, BOT_SOCIAL_INBOX_DISCUSSION_GROUP_IDS: '-100123' }),
+      /both standalone and linked/,
+    );
+    assert.throws(() => loadConfig(social), /Configure a Telegram profile or group/);
+    for (const id of ['0', '-0', '123', '-a', '-9007199254740992']) {
+      assert.throws(
+        () => loadConfig({ ...social, BOT_SOCIAL_INBOX_STANDALONE_GROUP_IDS: id }),
+        /BOT_SOCIAL_INBOX_STANDALONE_GROUP_IDS/,
+      );
+    }
+  });
+
   it('loads and normalizes valid settings', () => {
     const config = loadConfig(validEnv);
     assert.equal(config.api.port, 3001);

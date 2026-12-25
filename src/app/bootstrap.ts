@@ -125,8 +125,7 @@ export const bootstrap = async (config: AppConfig, logger: Logger): Promise<Runn
     ? new TelegramSocialInbox(
         database,
         config.crm,
-        config.bot.socialInbox.profileIds,
-        config.bot.socialInbox.discussionGroupIds,
+        config.bot.socialInbox,
         registeredUserStore,
         logger,
       )

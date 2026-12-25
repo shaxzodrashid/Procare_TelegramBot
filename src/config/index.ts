@@ -11,7 +11,11 @@ export interface AppConfig {
     username?: string;
     richMessagesEnabled: boolean;
     developerTelegramIds: string[];
-    socialInbox?: { profileIds: string[]; discussionGroupIds: string[] };
+    socialInbox?: {
+      profileIds: string[];
+      discussionGroupIds: string[];
+      standaloneGroupIds: string[];
+    };
   };
   api: {
     enabled: boolean;
@@ -116,24 +120,34 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): AppConfig => {
     () => readBoolean(env.BOT_SOCIAL_INBOX_ENABLED, false),
     false,
   );
-  const profileIds = (env.BOT_SOCIAL_INBOX_PROFILE_IDS ?? '')
-    .split(',')
-    .map((id) => id.trim())
-    .filter(Boolean);
-  const discussionGroupIds = (env.BOT_SOCIAL_INBOX_DISCUSSION_GROUP_IDS ?? '')
-    .split(',')
-    .map((id) => id.trim())
-    .filter(Boolean);
+  const ids = (value?: string): string[] =>
+    (value ?? '')
+      .split(',')
+      .map((id) => id.trim())
+      .filter(Boolean);
+  const profileIds = ids(env.BOT_SOCIAL_INBOX_PROFILE_IDS);
+  const discussionGroupIds = ids(env.BOT_SOCIAL_INBOX_DISCUSSION_GROUP_IDS);
+  const standaloneGroupIds = ids(env.BOT_SOCIAL_INBOX_STANDALONE_GROUP_IDS);
   if (socialInboxEnabled) {
     if (!botEnabled) issues.push('BOT_ENABLED must be true when BOT_SOCIAL_INBOX_ENABLED=true');
-    if (!profileIds.length && !discussionGroupIds.length) {
-      issues.push('Configure a Telegram profile or discussion group for the social inbox');
+    if (!profileIds.length && !discussionGroupIds.length && !standaloneGroupIds.length) {
+      issues.push('Configure a Telegram profile or group for the social inbox');
     }
     if (profileIds.some((id) => !/^[1-9]\d{0,15}$/.test(id))) {
       issues.push('BOT_SOCIAL_INBOX_PROFILE_IDS must contain Telegram user IDs');
     }
     if (discussionGroupIds.some((id) => !/^-[1-9]\d{0,15}$/.test(id))) {
       issues.push('BOT_SOCIAL_INBOX_DISCUSSION_GROUP_IDS must contain Telegram supergroup IDs');
+    }
+    if (
+      standaloneGroupIds.some(
+        (id) => !/^-[1-9]\d{0,15}$/.test(id) || !Number.isSafeInteger(Number(id)),
+      )
+    ) {
+      issues.push('BOT_SOCIAL_INBOX_STANDALONE_GROUP_IDS must contain negative Telegram group IDs');
+    }
+    if (standaloneGroupIds.some((id) => discussionGroupIds.includes(id))) {
+      issues.push('A Telegram group cannot be both standalone and linked');
     }
   }
   const richMessagesEnabled = capture(
@@ -250,7 +264,9 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): AppConfig => {
       username: env.BOT_USERNAME?.trim(),
       richMessagesEnabled,
       developerTelegramIds,
-      ...(socialInboxEnabled ? { socialInbox: { profileIds, discussionGroupIds } } : {}),
+      ...(socialInboxEnabled
+        ? { socialInbox: { profileIds, discussionGroupIds, standaloneGroupIds } }
+        : {}),
     },
     api: {
       enabled: apiEnabled,
